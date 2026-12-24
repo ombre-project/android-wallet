@@ -1,0 +1,214 @@
+#!/usr/bin/env python3.15
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Builds the core of Ombre Android Wallet and runs every test, one after another. Before each one it prints a start
+# line,
+#     === HH:MM:SS <relative path> ===        (at most 100 characters)
+# and after it one result line with the time and the peak memory of its largest process. The output of a test is shown
+# only if the test fails. The last line gives the totals.
+# Exit code: 0 when everything passed, 1 when anything did not, 130 after Ctrl+C.
+#
+# The tests need no network: run tools/get_tools.py once before. No step needs much memory: the Kotlin compiler takes
+# the most, about 350 MB. Everything that is written goes into build/. A step that runs longer than LIMIT is stopped,
+# and no step leaves a process behind.
+#
+# Run from the repository folder:
+#   python3.15 tests/run-tests.py [--ombre FOLDER]    FOLDER is Ombre's source with its programs built (~/ombre)
+#   python3.15 tests/run-tests.py --no-wallet         leaves out the check with Ombre's source and wallet
+import sys
+
+if sys.version_info < (3, 15):
+    sys.exit(f"run-tests.py needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
+import argparse, os, re, shutil, signal, subprocess, threading, time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools"))
+import get_tools
+
+BUILD = ROOT / "build"
+MAIN = "core/src/main/kotlin"
+TESTS = "core/src/test/kotlin"
+LIMIT = 900      # seconds that one step may take
+PATIENCE = 10    # seconds that a process gets to clean up when it is told to end
+WIDTH = 100
+
+def start_line(path: str) -> str:
+    line = f"=== {time.strftime('%H:%M:%S')} {path} ==="
+    return line if len(line) <= WIDTH else line[:WIDTH - 7] + "... ==="
+
+@dataclass(slots=True)
+class Result:
+    output: str
+    problem: str       # empty if the command ended well
+    seconds: float
+    megabytes: float   # the most that one of its processes had in memory
+
+def run(command: list[object], environment: dict[str, str]) -> Result:
+    """Runs a command in a process group of its own and ends that group, whatever happens."""
+    begin = time.monotonic()
+    process = subprocess.Popen([str(part) for part in command], cwd=ROOT, env=environment, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    problems: list[str] = []
+    has_ended = threading.Event()
+
+    def send(number: int) -> bool:
+        """Sends a signal to the whole group; False if nothing is left of it. Signal 0 only asks."""
+        try:
+            os.killpg(process.pid, number)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def stop() -> None:
+        """Runs in the timer's thread. It leaves it to the main thread to collect the process."""
+        problems.append(f"stopped after {LIMIT} seconds")
+        send(signal.SIGTERM)
+        if not has_ended.wait(PATIENCE):
+            send(signal.SIGKILL)
+
+    def end() -> None:
+        """Ends what is left of the group, after a signal to this script, for example."""
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            deadline = time.monotonic() + PATIENCE
+            is_left = send(number)
+            while is_left and time.monotonic() < deadline:
+                process.poll()   # a process that has ended stays in the group until somebody collects it
+                time.sleep(0.05)
+                is_left = send(0)
+            if not is_left:
+                return
+
+    timer = threading.Timer(LIMIT, stop)
+    timer.start()
+    try:
+        output = process.stdout.read().decode(errors="replace")   # until every process of the group has closed it
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+        if process.returncode != 0 and not problems:
+            problems.append(f"exit code {process.returncode}")
+        if send(0):
+            problems.append("it left a process running, which was stopped")
+        return Result(output, ", ".join(problems), time.monotonic() - begin, usage.ru_maxrss / 1024)
+    finally:
+        timer.cancel()
+        has_ended.set()
+        end()
+        process.stdout.close()
+
+class Runner:
+    def __init__(self, toolchain: get_tools.Toolchain) -> None:
+        self.toolchain = toolchain
+        self.passed = {"Kotlin tests": 0, "Python checks": 0}
+        self.failed: list[str] = []
+        self.megabytes = 0.0
+        # Java and Kotlin read options from the environment and write into the home folder. Here they do neither.
+        unwanted = {"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH"}
+        self.environment = {name: value for name, value in os.environ.items() if name not in unwanted}
+        self.environment["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    def step(self, path: str, command: list[object], environment: dict[str, str], pattern: str = "",
+             kind: str = "") -> bool:
+        """One step. `pattern` finds the number of passed tests in the output. A step that has to run tests and does
+        not say that it ran one has failed."""
+        print(start_line(path), flush=True)
+        result = run(command, environment)
+        found = re.search(pattern, result.output) if pattern else None
+        if pattern and not found and not result.problem:
+            result.problem = "it does not say how many tests it passed"
+        count = int(found[1]) if found and not result.problem else 0
+        if pattern and not count and not result.problem:
+            result.problem = "it ran no test"
+        self.megabytes = max(self.megabytes, result.megabytes)
+        tests = f"{count} {kind.split()[1]}, " if kind and not result.problem else ""
+        print(f"    {'FAILED' if result.problem else 'ok'}, {tests}{result.seconds:.1f} s, {result.megabytes:.0f} MB",
+              flush=True)
+        if result.problem:
+            self.failed.append(path)
+            print(f"{result.output.rstrip()}\n{result.problem}", flush=True)
+        elif kind:
+            self.passed[kind] += count
+        return not result.problem
+
+    def java(self, classpath: list[Path], *arguments: object) -> list[object]:
+        return [self.toolchain.java, "-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData",
+                f"-Djava.io.tmpdir={BUILD / 'tmp'}", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                "-cp", os.pathsep.join(map(str, classpath)), *arguments]
+
+    def compile(self, sources: str, target: Path, libraries: list[Path], *options: str) -> bool:
+        compiler = self.toolchain.kotlin("kotlin-compiler", "kotlin-stdlib", "kotlin-script-runtime", "kotlin-reflect",
+                                         "kotlinx-coroutines-core-jvm", "annotations-13.0")
+        command = self.java(
+            compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect", "-Werror", "-Wextra",
+            "-progressive", *options, "-cp", os.pathsep.join(map(str, libraries)), "-d", target, sources)
+        # Newer JDKs warn about what the compiler does inside. That is the compiler's business.
+        command[1:1] = ["--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"]
+        return self.step(f"{sources} (build)", command, self.environment | {"HOME": str(BUILD / "home")})
+
+    def kotlin(self) -> None:
+        """Builds the core and its tests, and runs each test class in a Java machine of its own."""
+        for folder in ("classes", "tmp", "home"):
+            shutil.rmtree(BUILD / folder, ignore_errors=True)
+            (BUILD / folder).mkdir(parents=True)
+        main, tests = BUILD / "classes/main", BUILD / "classes/test"
+        library = self.toolchain.kotlin("kotlin-stdlib")
+        test_libraries = [main, *library, *self.toolchain.kotlin("kotlin-test", "kotlin-test-junit"),
+                          self.toolchain.path("junit"), self.toolchain.path("hamcrest")]
+        # Android 9 has little more than the class library of Java 8. With that one, the compiler refuses what is newer.
+        java_8 = "-Xjdk-release=1.8"
+        if not self.compile(MAIN, main, library, java_8, "-Xexplicit-api=strict", "-module-name", "core"):
+            return
+        friend = f"-Xfriend-paths={main}"   # so that the tests see what is internal
+        if not self.compile(TESTS, tests, test_libraries, java_8, friend, "-module-name", "core_test"):
+            return
+        for file in sorted((ROOT / TESTS).rglob("*Test.kt")):
+            name = ".".join(file.relative_to(ROOT / TESTS).with_suffix("").parts)
+            self.step(file.relative_to(ROOT).as_posix(),
+                      self.java([tests, *test_libraries], "org.junit.runner.JUnitCore", name),
+                      self.environment | {"HOME": str(BUILD / "home")}, r"\nOK \((\d+) tests?\)\n", "Kotlin tests")
+
+    def python(self, script: str, *arguments: object) -> None:
+        self.step(script, [sys.executable, script, *arguments], self.environment, r"(?:^|\n)PASS (\d+) checks\n$",
+                  "Python checks")
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Builds the core of Ombre Android Wallet and runs every test.")
+    parser.add_argument("--ombre", default="~/ombre", metavar="FOLDER",
+                        help="Ombre's source folder, with its programs built (default: ~/ombre)")
+    parser.add_argument("--no-wallet", action="store_true", help="leave out the check with Ombre's source and wallet")
+    parser.add_argument("--tools", default=get_tools.DEFAULT, metavar="FOLDER",
+                        help=f"where tools/get_tools.py put the tools (default: {get_tools.DEFAULT})")
+    options = parser.parse_args()
+    toolchain = get_tools.Toolchain(options.tools)
+    if missing := toolchain.missing():
+        sys.exit(f"{', '.join(missing)} not found in {toolchain.folder}; run python3.15 tools/get_tools.py first")
+    ombre = Path(options.ombre).expanduser().resolve()
+    if not options.no_wallet and not (ombre / "build/release/bin/ombre-wallet-rpc").is_file():
+        sys.exit(f"{ombre}/build/release/bin/ombre-wallet-rpc not found; name Ombre's source folder with --ombre, "
+                 "or use --no-wallet")
+
+    begin, runner = time.monotonic(), Runner(toolchain)
+    runner.kotlin()
+    runner.python("tests/reference.py")
+    if not options.no_wallet:
+        runner.python("tests/wallet_check.py", ombre)
+    if runner.failed:
+        print(f"FAIL: {', '.join(runner.failed)}")
+        return 1
+    totals = " and ".join(f"{count} {kind}" for kind, count in runner.passed.items())
+    print(f"PASS: {totals} in {time.monotonic() - begin:.0f} s, peak memory {runner.megabytes:.0f} MB")
+    return 0
+
+if __name__ == "__main__":
+    for number in (signal.SIGTERM, signal.SIGHUP):   # so that run() can clean up
+        signal.signal(number, lambda received, _: sys.exit(128 + received))
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
