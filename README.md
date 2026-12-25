@@ -13,9 +13,15 @@ A wallet for **Ombre (OMB)** on Android phones. The keys to your coins are made 
 
 ## Status
 
-In development. **There is no app to install yet.** This version contains the part that decides whether an address, a
-key, a seed, an amount or a payment link is right. The app and the wallet library follow.
-[docs/architecture.md](docs/architecture.md) says what comes when.
+In development. **There is no wallet in the app yet.** This is what it can do so far:
+
+- It checks Ombre nodes: whether a node is on the right network, has the right chain, and has all of its blocks. The
+  node can be in your own network, on the internet, or behind Tor.
+- It tries out whether your phone can protect a wallet: it makes a password, encrypts it with a key that never leaves
+  the phone, and opens it again after you have unlocked the key.
+
+The part that decides whether an address, a key, a seed, an amount or a payment link is right is ready, too. The wallet
+itself follows. [docs/architecture.md](docs/architecture.md) says what comes when.
 
 ## How it will work
 
@@ -52,28 +58,49 @@ python3.15 tests/run-tests.py --no-wallet
 
 `get_tools.py` downloads the Java development kit and the Kotlin compiler once, about 235 MB. It checks them against
 the checksums in `tools/toolchain.toml` and puts them into `~/.cache/ombre-android-wallet`, and nowhere else. After
-that, nothing needs the network. The tests take less than a minute and about 350 MB of memory.
+that, nothing needs the network. These tests cover everything that does without Android. They take about a minute and
+400 MB of memory.
 
-If you have built [Ombre](https://sourceforge.net/p/ombre/code/), the tests can also ask its own wallet whether it
-agrees. That takes a minute or two more:
+If you have built [Ombre](https://sourceforge.net/p/ombre/code/), the tests can also ask its own wallet and its own
+node whether they agree. That takes two or three minutes more:
 
 ```sh
 python3.15 tests/run-tests.py --ombre ~/ombre
 ```
+
+The app itself needs more: another 1 GB of downloads the first time, and 4 GB of memory.
+
+```sh
+python3.15 tools/get_tools.py --app
+python3.15 tools/build_app.py
+python3.15 tests/apk_check.py
+```
+
+With `--app`, `get_tools.py` also gets Gradle and Google's Android SDK. By using that, you accept
+[its license](https://developer.android.com/studio/terms). `build_app.py` runs the app's tests and puts the finished
+app into `app/build/outputs/apk`. The one in `debug` can be installed on a phone with Android 9 or later. It is called
+Ombre Wallet (debug), and it is for trying out only.
 
 ## Files
 
 | Path | Content |
 | :--- | :--- |
 | `docs/architecture.md` | How the wallet is built, what it protects against, and what comes when |
-| `core/src/main` | The core in Kotlin: networks, keys, addresses, seeds, amounts, payment links, node check |
-| `core/src/test` | Its tests |
+| `core/` | The rules of Ombre in Kotlin: networks, keys, addresses, seeds, amounts, payment links, node check |
+| `logic/` | What else does without Android: connections to nodes, Tor, settings, and the vault for the password |
+| `app/` | The app: screens, the key in the phone's secure hardware, permissions |
+| `tests/run-tests.py` | Builds `core/` and `logic/` and runs every test that needs no Android |
 | `tests/vectors.txt` | Test vectors that the core, the second implementation and Ombre's wallet all check |
 | `tests/reference.py` | The second implementation, in plain Python |
 | `tests/wallet_check.py` | The check with Ombre's own source and wallet |
-| `tests/run-tests.py` | Builds the core and runs everything |
+| `tests/node_check.py` | The check with Ombre's own node |
+| `tests/build_files.py` | Compares versions and checksums, and checks what the app promises on privacy |
+| `tests/apk_check.py` | Looks into the finished app |
 | `tools/toolchain.toml` | The tools, each at one exact version, with checksums |
 | `tools/get_tools.py` | Downloads them |
+| `tools/build_app.py` | Builds and tests the app with them |
+| `gradle/` | The versions and the checksums of all libraries |
+| `.github/workflows/` | Runs all this for every push |
 
 ## License
 

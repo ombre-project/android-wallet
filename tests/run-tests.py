@@ -5,20 +5,23 @@
 # ///
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Builds the core of Ombre Android Wallet and runs every test, one after another. Before each one it prints a start
-# line,
+# Builds the parts of Ombre Android Wallet that do without Android, core/ and logic/, and runs every test, one after
+# another. Before each one it prints a start line,
 #     === HH:MM:SS <relative path> ===        (at most 100 characters)
 # and after it one result line with the time and the peak memory of its largest process. The output of a test is shown
 # only if the test fails. The last line gives the totals.
 # Exit code: 0 when everything passed, 1 when anything did not, 130 after Ctrl+C.
 #
 # The tests need no network: run tools/get_tools.py once before. No step needs much memory: the Kotlin compiler takes
-# the most, about 350 MB. Everything that is written goes into build/. A step that runs longer than LIMIT is stopped,
+# the most, about 400 MB. Everything that is written goes into build/. A step that runs longer than LIMIT is stopped,
 # and no step leaves a process behind.
+#
+# The app itself, app/, needs Gradle and the Android SDK. tools/build_app.py builds and tests it, and GitHub Actions
+# does that for every push.
 #
 # Run from the repository folder:
 #   python3.15 tests/run-tests.py [--ombre FOLDER]    FOLDER is Ombre's source with its programs built (~/ombre)
-#   python3.15 tests/run-tests.py --no-wallet         leaves out the check with Ombre's source and wallet
+#   python3.15 tests/run-tests.py --no-wallet         leaves out the checks with Ombre's source, wallet and node
 import sys
 
 if sys.version_info < (3, 15):
@@ -33,8 +36,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import get_tools
 
 BUILD = ROOT / "build"
-MAIN = "core/src/main/kotlin"
-TESTS = "core/src/test/kotlin"
+MAIN, TESTS = "src/main/kotlin", "src/test/kotlin"
 LIMIT = 900      # seconds that one step may take
 PATIENCE = 10    # seconds that a process gets to clean up when it is told to end
 WIDTH = 100
@@ -141,7 +143,7 @@ class Runner:
                 f"-Djava.io.tmpdir={BUILD / 'tmp'}", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
                 "-cp", os.pathsep.join(map(str, classpath)), *arguments]
 
-    def compile(self, sources: str, target: Path, libraries: list[Path], *options: str) -> bool:
+    def compile(self, sources: str, target: Path, libraries: list[Path], options: list[str]) -> bool:
         compiler = self.toolchain.kotlin("kotlin-compiler", "kotlin-stdlib", "kotlin-script-runtime", "kotlin-reflect",
                                          "kotlinx-coroutines-core-jvm", "annotations-13.0")
         command = self.java(
@@ -151,37 +153,39 @@ class Runner:
         command[1:1] = ["--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"]
         return self.step(f"{sources} (build)", command, self.environment | {"HOME": str(BUILD / "home")})
 
-    def kotlin(self) -> None:
-        """Builds the core and its tests, and runs each test class in a Java machine of its own."""
-        for folder in ("classes", "tmp", "home"):
-            shutil.rmtree(BUILD / folder, ignore_errors=True)
-            (BUILD / folder).mkdir(parents=True)
-        main, tests = BUILD / "classes/main", BUILD / "classes/test"
-        library = self.toolchain.kotlin("kotlin-stdlib")
-        test_libraries = [main, *library, *self.toolchain.kotlin("kotlin-test", "kotlin-test-junit"),
-                          self.toolchain.path("junit"), self.toolchain.path("hamcrest")]
+    def kotlin(self, module: str, libraries: list[Path], options: list[str]) -> list[Path] | None:
+        """Builds a module and its tests, and runs each test class in a Java machine of its own. It returns where its
+        classes are, those of the tests too, and what they need; None if they did not compile."""
+        main, tests = BUILD / "classes" / module, BUILD / "classes" / f"{module}-test"
+        libraries = [*self.toolchain.kotlin("kotlin-stdlib"), *libraries]
+        for_tests = [main, *libraries, *self.toolchain.kotlin("kotlin-test", "kotlin-test-junit"),
+                     self.toolchain.path("junit"), self.toolchain.path("hamcrest")]
         # Android 9 has little more than the class library of Java 8. With that one, the compiler refuses what is newer.
-        java_8 = "-Xjdk-release=1.8"
-        if not self.compile(MAIN, main, library, java_8, "-Xexplicit-api=strict", "-module-name", "core"):
-            return
+        options = [*options, "-Xjdk-release=1.8"]
         friend = f"-Xfriend-paths={main}"   # so that the tests see what is internal
-        if not self.compile(TESTS, tests, test_libraries, java_8, friend, "-module-name", "core_test"):
-            return
-        for file in sorted((ROOT / TESTS).rglob("*Test.kt")):
-            name = ".".join(file.relative_to(ROOT / TESTS).with_suffix("").parts)
+        if not (self.compile(f"{module}/{MAIN}", main, libraries,
+                             [*options, "-Xexplicit-api=strict", "-module-name", module])
+                and self.compile(f"{module}/{TESTS}", tests, for_tests,
+                                 [*options, friend, "-module-name", f"{module}_test"])):
+            return None
+        sources = ROOT / module / TESTS
+        for file in sorted(sources.rglob("*Test.kt")):
+            name = ".".join(file.relative_to(sources).with_suffix("").parts)
             self.step(file.relative_to(ROOT).as_posix(),
-                      self.java([tests, *test_libraries], "org.junit.runner.JUnitCore", name),
+                      self.java([tests, *for_tests], "org.junit.runner.JUnitCore", name),
                       self.environment | {"HOME": str(BUILD / "home")}, r"\nOK \((\d+) tests?\)\n", "Kotlin tests")
+        return [tests, *for_tests]
 
     def python(self, script: str, *arguments: object) -> None:
         self.step(script, [sys.executable, script, *arguments], self.environment, r"(?:^|\n)PASS (\d+) checks\n$",
                   "Python checks")
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Builds the core of Ombre Android Wallet and runs every test.")
+    parser = argparse.ArgumentParser(description="Builds core/ and logic/ of Ombre Android Wallet and tests them.")
     parser.add_argument("--ombre", default="~/ombre", metavar="FOLDER",
                         help="Ombre's source folder, with its programs built (default: ~/ombre)")
-    parser.add_argument("--no-wallet", action="store_true", help="leave out the check with Ombre's source and wallet")
+    parser.add_argument("--no-wallet", action="store_true",
+                        help="leave out the checks with Ombre's source, wallet and node")
     parser.add_argument("--tools", default=get_tools.DEFAULT, metavar="FOLDER",
                         help=f"where tools/get_tools.py put the tools (default: {get_tools.DEFAULT})")
     options = parser.parse_args()
@@ -189,15 +193,25 @@ def main() -> int:
     if missing := toolchain.missing():
         sys.exit(f"{', '.join(missing)} not found in {toolchain.folder}; run python3.15 tools/get_tools.py first")
     ombre = Path(options.ombre).expanduser().resolve()
-    if not options.no_wallet and not (ombre / "build/release/bin/ombre-wallet-rpc").is_file():
-        sys.exit(f"{ombre}/build/release/bin/ombre-wallet-rpc not found; name Ombre's source folder with --ombre, "
-                 "or use --no-wallet")
+    for program in () if options.no_wallet else ("ombre-wallet-rpc", "ombred"):
+        if not (ombre / "build/release/bin" / program).is_file():
+            sys.exit(f"{ombre}/build/release/bin/{program} not found; name Ombre's source folder with --ombre, "
+                     "or use --no-wallet")
 
     begin, runner = time.monotonic(), Runner(toolchain)
-    runner.kotlin()
+    for folder in ("classes", "tmp", "home"):
+        shutil.rmtree(BUILD / folder, ignore_errors=True)
+        (BUILD / folder).mkdir(parents=True)
+    runner.python("tests/build_files.py")
+    core = runner.kotlin("core", [], [])
+    json = [toolchain.path("serialization-core"), toolchain.path("serialization-json")]
+    plugin = f"-Xplugin={toolchain.kotlin('kotlinx-serialization-compiler-plugin')[0]}"
+    logic = runner.kotlin("logic", [BUILD / "classes/core", *json], [plugin]) if core else None
     runner.python("tests/reference.py")
     if not options.no_wallet:
         runner.python("tests/wallet_check.py", ombre)
+        if logic:
+            runner.python("tests/node_check.py", ombre, toolchain.java, os.pathsep.join(map(str, logic)))
     if runner.failed:
         print(f"FAIL: {', '.join(runner.failed)}")
         return 1

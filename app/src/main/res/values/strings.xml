@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<resources>
+    <string name="app_name">Ombre Wallet</string>
+    <string name="back">Back</string>
+    <string name="version">Version %1$s</string>
+
+    <!-- The first screen -->
+    <string name="status_title">In development</string>
+    <string name="status_text">This app cannot hold coins yet. For now, it finds out whether a node is right for you, and whether this phone can protect a wallet. Nobody outside the project has reviewed it.</string>
+    <string name="nodes_title">Nodes</string>
+    <string name="phone_title">This phone</string>
+    <string name="home_no_node">%1$s: no node yet</string>
+    <string name="home_node">%1$s: %2$s</string>
+    <string name="home_phone_untested">Not tested yet</string>
+    <string name="home_phone_good">It can protect a wallet</string>
+    <string name="home_phone_bad">It cannot open the test password any more</string>
+
+    <!-- Networks -->
+    <string name="network_title">Network</string>
+    <string name="network_mainnet">Mainnet</string>
+    <string name="network_testnet">Testnet</string>
+    <string name="network_stagenet">Stagenet</string>
+    <string name="network_regtest">Regtest</string>
+    <string name="network_mainnet_text">Closed until Ombre has launched it</string>
+    <string name="network_testnet_text">For trying things out, with coins that have no value</string>
+    <string name="network_stagenet_text">Like mainnet, but its coins have no value</string>
+    <string name="network_regtest_text">A private chain on a developer\'s computer</string>
+
+    <!-- Nodes -->
+    <string name="nodes_of">Nodes of %1$s</string>
+    <string name="nodes_empty">There is none yet. A node knows the blocks of the network, and a wallet asks it for them. Add your own, or one of somebody whom you trust to be online.</string>
+    <string name="nodes_not_saved">The settings could not be saved. Is the storage of the phone full?</string>
+    <string name="node_add">Add a node</string>
+    <string name="node_change">Change this node</string>
+    <string name="node_save">Save</string>
+    <string name="node_remove">Remove</string>
+    <string name="node_check">Check</string>
+    <string name="node_mine">Your own node</string>
+    <string name="node_address">Address of the node</string>
+    <string name="node_address_example">For example 192.168.1.10 or node.example.org:%1$d</string>
+    <string name="node_address_meant">Means %1$s</string>
+    <string name="node_is_mine">This node is my own</string>
+    <string name="node_is_mine_text">A wallet tells your own node more than others. Never switch this on for a node of somebody else.</string>
+    <string name="address_format">This is no address. It takes a name or an IP address and, if you need it, a colon and a port.</string>
+    <string name="address_port">The port has to be a number from 1 to 65535.</string>
+    <string name="address_plain_http">On the internet, only https is safe. Plain http is for this phone, your own network and onion addresses.</string>
+    <string name="place_this_phone">On this phone</string>
+    <string name="place_own_network">In your own network</string>
+    <string name="place_onion">Through Tor</string>
+    <string name="place_internet">On the internet, with HTTPS</string>
+
+    <!-- What a node says -->
+    <string name="check_running">Asking the node…</string>
+    <string name="check_ready">Ready: the right network, and all of its blocks</string>
+    <string name="check_syncing">The right network, but the node is still loading it: block %1$s of %2$s</string>
+    <string name="refused_not_allowed">This version of the app may not use this network.</string>
+    <string name="refused_other_network">This node belongs to another network of Ombre.</string>
+    <string name="refused_other_chain">This is no node of Ombre, or its chain is not the right one.</string>
+    <string name="refused_bad_answer">What this node says about itself makes no sense.</string>
+    <string name="problem_permission">Android does not let this app reach devices in your own network yet. It calls the permission for that “Nearby devices”.</string>
+    <string name="problem_permission_button">Allow it</string>
+    <string name="problem_no_proxy">An onion address needs Tor. Start Orbot, and switch on the proxy below.</string>
+    <string name="problem_proxy">The proxy does not answer. Is Orbot running?</string>
+    <string name="problem_name">Nobody knows this name. Is it spelled right, and is the phone online?</string>
+    <string name="problem_not_own_network">This name should belong to your own network, but it leads into the internet.</string>
+    <string name="problem_unreachable">Nothing answers there.</string>
+    <string name="problem_timeout">There was no answer in time.</string>
+    <string name="problem_no_https">Something answers there, but without HTTPS.</string>
+    <string name="problem_certificate">The certificate is not valid for this address. This can be a wrong node, or somebody in between.</string>
+    <string name="problem_login">This node wants a user name and a password. This version of the app has no place for them.</string>
+    <string name="problem_not_a_node">Something answers there, but it is no node of Ombre.</string>
+
+    <!-- Proxy -->
+    <string name="proxy_title">Tor</string>
+    <string name="proxy_switch">Use a SOCKS5 proxy, such as Orbot</string>
+    <string name="proxy_text">The app then asks every node on the internet through it. Nodes in your own network are asked directly.</string>
+    <string name="proxy_address">Address of the proxy</string>
+    <string name="proxy_plain">A proxy has to be on this phone or in your own network: nothing encrypts the way to it.</string>
+
+    <!-- This phone -->
+    <string name="phone_text">The files of a wallet will have a password that nobody has to remember: 32 random bytes, which stay on this phone. The phone encrypts them with a key that never leaves it, and that works only after you have unlocked it.\n\nHere you can try this with a password that protects nothing.</string>
+    <string name="phone_test">Test this phone</string>
+    <string name="phone_open_again">Open it again</string>
+    <string name="phone_delete">Delete the test</string>
+    <string name="phone_unlock">Unlock the test password</string>
+    <string name="phone_good_title">This phone can protect a wallet</string>
+    <string name="phone_good_text">It has made a password, encrypted it, and opened it again after you unlocked the key.</string>
+    <string name="phone_stored_title">There is a test password</string>
+    <string name="phone_stored_text">Open it again, for example after a restart of the phone. If you remove the screen lock, the key is destroyed, and the app will tell you so here.</string>
+    <string name="key_strongbox">The key is in the StrongBox, a chip that does nothing else. A phone has no safer place.</string>
+    <string name="key_secure_hardware">The key is in the secure hardware of the phone. Not even Android can read it there.</string>
+    <string name="key_software">This phone has no secure hardware for the key. Whoever controls Android on it could copy the key. Do not keep a wallet of any size here.</string>
+    <string name="vault_no_screen_lock">This phone has no PIN, pattern or password. Without one, everybody who holds it could open a wallet, and Android makes no key for you. Set one first.</string>
+    <string name="vault_settings">Open the settings</string>
+    <string name="vault_owner_needed">The key was not unlocked, so nothing happened.</string>
+    <string name="vault_key_lost_title">The key is gone for good</string>
+    <string name="vault_key_lost">Android destroys it when the screen lock is removed or the phone is reset. Nothing can open the password any more. A real wallet would now come back only from its 25 words or from a backup. That is why you write the words down.</string>
+    <string name="vault_damaged">The file with the test password has been changed or cut off.</string>
+    <string name="vault_phone">The key store of this phone did not work. Try it again. If that does not help, do not keep a wallet on this phone.</string>
+</resources>

@@ -1,13 +1,13 @@
 # Architecture of Ombre Android Wallet
 
-This document says how the wallet is built and why, what it protects against, and what comes when. The core in `core/`
-exists. Everything marked *(planned)* does not exist yet: it is what the next commits have to do.
+This document says how the wallet is built and why, what it protects against, and what comes when. Everything marked
+*(planned)* does not exist yet: it is what the next commits have to do.
 
 1. [Parts](#1-parts)
 2. [Networks, and the wait for mainnet](#2-networks-and-the-wait-for-mainnet)
 3. [What the core decides](#3-what-the-core-decides)
 4. [What the wallet protects against](#4-what-the-wallet-protects-against)
-5. [The life of a key](#5-the-life-of-a-key-planned)
+5. [The life of a key](#5-the-life-of-a-key)
 6. [The bridge to the wallet library](#6-the-bridge-to-the-wallet-library-planned)
 7. [Nodes](#7-nodes)
 8. [Backups](#8-backups-planned)
@@ -18,7 +18,7 @@ exists. Everything marked *(planned)* does not exist yet: it is what the next co
 ## 1. Parts
 
 ```
-  app        Kotlin, Jetpack Compose: screens, Keystore, network                (planned)
+  app        Kotlin, Jetpack Compose: screens, the key in the Android Keystore, permissions
    |  \
    |   bridge    C++ and JNI: hands calls on, decides nothing                   (planned)
    |    |
@@ -26,7 +26,9 @@ exists. Everything marked *(planned)* does not exist yet: it is what the next co
    |    |
    |   an Ombre node, through the network
    |
-  core       Kotlin, without Android: addresses, keys, seeds, amounts, links, node check
+  logic      Kotlin, without Android: connections to nodes, Tor, settings, the vault for the password
+   |
+  core       Kotlin, without Android, network or files: addresses, keys, seeds, amounts, links, node check
 ```
 
 The wallet library of Ombre does the work of a wallet: it finds the coins and makes the transactions. The app does not
@@ -35,7 +37,11 @@ have a second version of that.
 The core checks what can be checked without it. It calculates the address of a seed itself, for example, and the app
 compares it with the address that the library gives. For a mistake to reach the user, both would have to make it. The
 core uses nothing but Kotlin's standard library and the Java class library of Android 9. It has no network, no files
-and no logs, so it can be tested on any computer.
+and no logs.
+
+`logic/` has everything else that does without Android, with one library more, Kotlin's own for JSON. Both parts can be
+tested on any computer within a minute, and against a real Ombre wallet and node. What is left for `app/` is what only a
+phone has.
 
 The app's name for Android, its application ID, is `cash.ombre.wallet`. It can never change after the first release:
 Android would treat the app as another one. The core's package is `cash.ombre.wallet.core`.
@@ -108,10 +114,10 @@ because they tell who has what; and every payment, because it cannot be undone.
 | Threat | Answer |
 | :--- | :--- |
 | A node that lies or spies | It never gets a key. The library checks what it sends. It can still hold back blocks, and see the internet address and the payments that are sent: section 7 |
-| Somebody on the network between phone and node | HTTPS, or Tor *(planned)* |
-| Another app on the phone | Android keeps the app's files apart. Screens with secrets cannot be recorded, seeds cannot be copied to the clipboard, and nothing goes into Android's own backups *(planned)* |
-| A thief with the locked phone | The wallet's files are encrypted, and Android lets the app decrypt them only while the phone is unlocked: section 5 *(planned)* |
-| A thief with the unlocked phone | The app asks for a fingerprint, face or PIN before it shows a secret or sends a payment *(planned)* |
+| Somebody on the network between phone and node | HTTPS or Tor for everything that leaves the own network: section 7 |
+| Another app on the phone | Android keeps the app's files apart. Screens with secrets cannot be recorded, the app has no way to the clipboard, and nothing goes into Android's own backups: section 5 |
+| A thief with the locked phone | The wallet's files are encrypted, and the phone lets the app decrypt them only after its owner has unlocked the key: section 5 |
+| A thief with the unlocked phone | The app asks for a fingerprint, face or PIN before it opens a wallet. It asks again before it shows a secret or sends a payment *(planned)* |
 | A manipulated link or QR code | Strict rules (section 3). A link never sends anything: it fills in a form that the user confirms *(planned)* |
 | Keys that do not belong to the address, from a mistake or a fraud | The core calculates the address and compares: section 6 |
 | A manipulated tool or library | One exact version of everything, with checksums, few of them, and builds that others can repeat: section 9 |
@@ -120,26 +126,53 @@ What it does not protect against: an Android system that is under somebody else'
 away what is typed, a person who forces the owner, and mistakes in Ombre's wallet library that the core cannot see.
 Nobody has audited any of this.
 
-## 5. The life of a key *(planned)*
+## 5. The life of a key
 
-1. **Made.** The wallet library makes the keys on the phone. The app shows the 25 words, and asks for some of them
-   back before it shows the first address.
-2. **Stored.** The library writes its own encrypted files. Their password is not one that the user thinks of, but 32
-   random bytes that the app makes. The app encrypts those bytes with AES-256-GCM, under a key of the Android
-   Keystore. On nearly all phones, that key never leaves the secure hardware. If the phone has the separate StrongBox
-   chip, the app uses it. Android lets the app use the key only after the owner has unlocked it with a fingerprint,
-   face or PIN.
+1. **Made** *(planned)*. The wallet library makes the keys on the phone. The app shows the 25 words, and asks for some
+   of them back before it shows the first address.
+2. **Stored.** The library writes its own encrypted files *(planned)*. Their password is not one that the user thinks
+   of, but 32 random bytes that the app makes: the vault, described below.
 3. **Used.** Secrets are byte or character arrays for as short a time as possible, and are overwritten after use, as
-   `SecretKey.close()` does. That has limits: Android's text fields and the garbage collector make copies that an app
-   cannot reach.
-4. **Shown.** The 25 words and the keys appear only after unlocking, on screens with `FLAG_SECURE`: no screenshots, no
-   screen recording, no picture in the list of recent apps. They are never copied to the clipboard.
-5. **Lost.** Android destroys the Keystore key when the owner removes the screen lock or resets the phone. Then the
+   `SecretKey.close()` and `Vault.open()` do. That has limits: Android's text fields and the garbage collector make
+   copies that an app cannot reach.
+4. **Shown** *(planned)*. The 25 words and the keys appear only after unlocking, on secret screens. The app never copies
+   them to the clipboard.
+5. **Lost.** The phone destroys the vault's key when the owner removes the screen lock or resets the phone. Then the
    files cannot be opened any more, and the 25 words or a backup (section 8) are the only way back. The app says so.
 
-No secret goes into a log, a crash report or a command line. Release builds contain no logging calls, and the
-library's own log is off (`LogLevel_Silent`). `android:allowBackup` is off, for the cloud and for moving to a new
-phone.
+No secret goes into a log, a crash report or a command line. The app contains no logging calls, and
+`tests/build_files.py` makes sure of it. The library's own log will be off (`LogLevel_Silent`).
+
+### The vault
+
+`Vault` in `logic/` keeps the password in a file of 61 bytes: a version, the nonce, and the password, encrypted with
+AES-256-GCM. The key is in the Android Keystore (`AndroidKey` in `app/`):
+
+- **Where.** In the StrongBox, a chip of its own, if the phone has one. If not, or if it fails
+  (`StrongBoxUnavailableException`), in the secure hardware that nearly all phones have. The app says which one it is,
+  and warns on a phone that has neither.
+- **When.** The key works for 15 seconds after the owner has unlocked it with a strong biometric, which is a fingerprint
+  on most phones, or with the PIN, pattern or password of the screen. It is the phone that enforces this, not the app.
+  A key for one single use would be a little stricter, but on Android 9 and 10 such a key takes no PIN.
+- **How long.** New fingerprints do no harm to it, because the owner's PIN is needed to add them. Without a screen lock,
+  it is gone. Android says so with `KeyPermanentlyInvalidatedException`, or by having deleted the key.
+
+A new vault is opened once before it counts, because one that does not open again would lock the user out. `Vault` never
+replaces a password: a new key would destroy the old one, so the old one has to be deleted first. The screen *This phone*
+does all this with a password that protects nothing, so that everybody can try it on their own phone.
+
+### Screens, backups, emoji
+
+Every screen says whether it is secret (`Screen.isSecret`), and the compiler insists on an answer. Secret ones have
+`FLAG_SECURE`: they are not in screenshots, screen recordings and the list of recent apps, and since Android 17, this is
+also the only way to keep Android's content capture out.
+
+Nothing goes into Android's backups or to a new phone: `android:allowBackup` is off, the rules for both leave out
+everything, and the files are in the folder that Android never backs up. All three are there because on some phones, the
+first one does not stop the transfer to a new phone.
+
+On phones with Google Play Services, a library of Jetpack would load newer emoji through them. The app leaves that part
+out.
 
 ## 6. The bridge to the wallet library *(planned)*
 
@@ -167,7 +200,8 @@ phone. Regtest is mainnet for the library: it has no network type of its own for
 
 ## 7. Nodes
 
-Before the app uses a node, `NodeCheck` looks at what the node says: the answer to `get_info` and the hash of block 0.
+Users add their own nodes, for each network. Before the app uses one, `NodeClient` asks it for `get_info` and for the
+hash of block 0, and `NodeCheck` in the core judges the answer:
 
 - Another network, another chain or a network that this build may not use: refused, with the reason.
 - The right chain, but not all of it yet: the app says how far the node is.
@@ -175,9 +209,42 @@ Before the app uses a node, `NodeCheck` looks at what the node says: the answer 
 This finds nodes that were chosen by mistake. It does not find a node that lies, because all of it is the node's own
 word. Against that, the wallet library checks the blocks.
 
-*(Planned)* Users can choose their own nodes. The connection is HTTPS, or Tor through Orbot or another SOCKS proxy;
-plain HTTP is for addresses in the user's own network only. A node is never marked as trusted unless the user says
-that it is theirs.
+A node counts as the user's own only if the user says so. That matters because the wallet library tells such a node
+more. Even a node on the phone itself is not trusted without that.
+
+### What the app connects to
+
+| Where the node is | Plain HTTP | HTTPS |
+| :--- | :--- | :--- |
+| On the phone: `localhost`, `127.0.0.1` | yes | yes |
+| In the own network: `10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`, and names like `nas`, `nas.local`, `nas.lan`, `nas.internal`, `nas.home.arpa` | yes | yes |
+| Behind an onion address | yes: Tor encrypts the whole way, and the address proves who it is | yes |
+| Anywhere else | no, through the proxy neither: the last relay of Tor could read and change it | yes |
+
+`NodeAddress` reads the address by these rules, so an address that breaks them does not exist in the app, not even in a
+changed settings file. A name says nothing for sure, so `Connector` looks at the IP addresses behind it, too: a name of
+the own network that leads into the internet is refused.
+
+`network_security_config.xml` forbids plain HTTP altogether. It cannot do better, because it takes single hosts and no
+ranges such as `192.168.x`. It binds every library in the app. `Connector` is the only code that speaks plain HTTP, and
+it uses sockets, for which Android leaves the decision to the app.
+
+HTTPS needs a certificate that Android trusts, for exactly this address. A certificate that a node makes itself, as
+`ombred` does, is refused: nobody could tell it from one that somebody in between has made.
+
+With a SOCKS5 proxy, such as Tor in the app Orbot, all nodes outside the own network are asked through it, and get to
+the proxy as names. So no name server learns them. Nodes in the own network are asked directly.
+
+Since Android 17, an app needs the permission `ACCESS_LOCAL_NETWORK` to reach other devices in the own network. Without
+it, a connection fails with nothing but a timeout. So the app looks at the permission first, says what is missing, and
+asks for it when somebody wants to use such a node.
+
+One check has a limit for the whole of it: 20 seconds, or 60 through a proxy. `NodeClient` reads no more than 256 KB of
+an answer, follows no redirection, and does not say what program it is.
+
+As long as people can see the app, it asks again every 5 seconds wherever the answer can change by itself: the node still
+loads blocks, nothing answers, Orbot does not run yet, or the permission is missing. This has another reason, too. When
+an app comes back from the background, Android closes its connections, and that can still hit its first new one.
 
 ## 8. Backups *(planned)*
 
@@ -193,9 +260,10 @@ with a password that the user chooses. The tests have to open files from the web
 ### Versions
 
 Everything is the newest stable version at the time of the commit that brings it, and is pinned to exactly that
-version. `tools/toolchain.toml` has the tools of the core. From commit 2 on, Gradle has the rest, with build files in
-Kotlin (`build.gradle.kts`), a version catalog (`gradle/libs.versions.toml`) and checksums for every download
-(`gradle/verification-metadata.xml`). A test makes sure that both name the same Kotlin.
+version. `tools/toolchain.toml` has the tools: JDK, Kotlin, Gradle and two packages of the Android SDK. Gradle has the
+libraries, with build files in Kotlin (`build.gradle.kts`), a version catalog (`gradle/libs.versions.toml`) and a
+checksum for every file that it downloads (`gradle/verification-metadata.xml`). It refuses any other.
+`tests/build_files.py` makes sure that both name the same versions.
 
 | Part | Newest stable on 24 December 2026 | Comes with |
 | :--- | :--- | :--- |
@@ -203,15 +271,32 @@ Kotlin (`build.gradle.kts`), a version catalog (`gradle/libs.versions.toml`) and
 | JDK, long-term support | 25 (Temurin 25.0.5.1+2) | commit 1 |
 | Gradle | 9.9.4 | commit 2 |
 | Android Gradle plugin | 9.5.3; 9.6.0 is a release candidate | commit 2 |
-| Android SDK | compile with 37.1, target 37 (Android 17) | commit 2 |
+| Android SDK | compile with 37.1, target 37 (Android 17); 37.2 is out, too, but nothing here needs it yet | commit 2 |
 | Jetpack Compose with Material 3 | BOM 2026.12.00 | commit 2 |
+| Navigation 3, Lifecycle, Activity | 1.2.2, 2.11.1, 1.13.1 | commit 2 |
+| Coroutines, serialization | 1.11.0, 1.13.0 | commit 2 |
 | Android NDK, long-term support | r30 | commit 4 |
 
 The app runs on Android 9 (API level 28) and later: the first version with StrongBox. Its screens are Jetpack Compose
 with Material 3, from edge to edge, without XML layouts. What changes over time comes through coroutines and flows.
 
-The core is compiled against the class library of Java 8. Android 9 has little more than that, so the compiler finds a
-call that would be missing on an old phone. The tools themselves run on the newest JDK.
+`core/` and `logic/` are compiled against the class library of Java 8. Android 9 has little more than that, so the
+compiler finds a call that would be missing on an old phone. For `app/`, Android lint does the same. The tools
+themselves run on the newest JDK.
+
+To add a library or change a version, change the catalog, and let Gradle write the new checksums. It has to begin with an
+empty cache, because it leaves out some of what it has there already, and then refuses it on every other computer. After
+that, look at what has changed in the file:
+
+```sh
+rm -rf ~/.cache/ombre-android-wallet/gradle-home
+python3.15 tools/build_app.py --write-verification-metadata sha256 :core:test :logic:test :app:testDebugUnitTest \
+    :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleRelease
+```
+
+The app asks for as few libraries as it can. There is none for HTTP, because one question to a node takes little code
+of our own, and the libraries would take their rules for plain HTTP from a file that cannot say what is right here
+(section 7). There is none for fingerprints, because Jetpack's brings a whole toolkit of old screens along.
 
 ### The native library *(planned)*
 
@@ -222,21 +307,25 @@ settings of one of them.
 New phones can use memory pages of 16 KB. Every `.so` file is aligned to that (`-Wl,-z,max-page-size=16384`), and a
 test reads it from the finished file. The first processor type is `arm64-v8a`.
 
-### Builds that others can repeat *(planned)*
+### Builds that others can repeat
 
 Anybody can build a release again and get the same bytes, apart from the signature. That is how people can know that
 an app contains this source and nothing else.
 
 - All versions are pinned, and every download has a checksum.
-- The result does not depend on the time, the user or the folder: no build dates, and `-ffile-prefix-map` for C++.
+- The result does not depend on the time, the user or the folder: there are no build dates and no notes about the state
+  of the repository in it, and native code that libraries bring ready-made stays as it is. Later,
+  `-ffile-prefix-map` does the same for C++ *(planned)*.
 - The APK leaves out the encrypted list of dependencies that only Google can read (`dependenciesInfo`).
-- Two builds in different folders have to be equal, byte for byte, before there is a release.
+- Two builds in different folders have to be equal, byte for byte, before there is a release *(planned: commit 7 makes
+  this a test)*.
 
-F-Droid builds the app from source with the same scripts, the native library included. If the result is the same, it
-publishes the APK with the project's own signature. The key for that signature never touches a build server.
+F-Droid builds the app from source with `gradle :app:assembleRelease`. It takes the version of Gradle from
+`gradle/wrapper/gradle-wrapper.properties`. If the result is the same, it publishes the APK with the project's own
+signature. The key for that signature never touches a build server.
 
-There are no binary files in the repository, and no library that depends on Google Play Services. QR codes are read
-with CameraX and ZXing.
+There are no binary files in the repository, the usual `gradle-wrapper.jar` included, and no library that depends on
+Google Play Services. QR codes will be read with CameraX and ZXing *(planned)*.
 
 ## 10. Tests
 
@@ -248,14 +337,21 @@ the transaction there. If Ombre changes one of them, a test fails here.
 `tests/reference.py` checks itself with values that everybody can look up, such as those of RFC 8032 and of Monero's
 tests.
 
+The connections are tested twice: with small servers in the tests of `logic/` that are slow, endless, broken or not who
+they say they are, and with Ombre's own node, `ombred`, on every network (`tests/node_check.py`).
+
+The tests of the app run on a computer, too, with Robolectric: they touch what people touch on the screens. They stand
+in for the Keystore, which only a phone has. `tests/apk_check.py` looks into the finished APK, because libraries can
+bring permissions and services that nobody asked for.
+
 ## 11. What comes when
 
 | Commit | Content | Runs on a developer's computer | Runs on GitHub Actions |
 | :--- | :--- | :--- | :--- |
 | 1 | The core, its tests, this document | everything | |
-| 2 | The app without a wallet: Compose, Keystore, choice of nodes | tests of the Kotlin code | Gradle build, lint, debug APK |
+| 2 | The app without a wallet: Compose, Keystore, choice of nodes, Tor | everything but the app | the app: its tests, lint, both APKs |
 | 3 | The bridge, on desktop Linux | tests with a private Ombre chain | |
 | 4 | The native library for `arm64-v8a` | checks of the finished file | the whole native build |
 | 5 | Make, restore and watch wallets; balance, history, receiving | tests with a private Ombre chain | APK |
-| 6 | Sending, QR codes, proofs, backups, Tor | tests with a private Ombre chain | APK |
+| 6 | Sending, QR codes, proofs, backups | tests with a private Ombre chain | APK |
 | 7 | The first release: repeatable APK, recipe for F-Droid | comparison of the APKs | two builds in different folders |
