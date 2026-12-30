@@ -27,4 +27,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ombre-android-wallet"
-include(":core", ":logic", ":app")
+include(":core", ":logic", ":bridge", ":app")

@@ -8,7 +8,7 @@ This document says how the wallet is built and why, what it protects against, an
 3. [What the core decides](#3-what-the-core-decides)
 4. [What the wallet protects against](#4-what-the-wallet-protects-against)
 5. [The life of a key](#5-the-life-of-a-key)
-6. [The bridge to the wallet library](#6-the-bridge-to-the-wallet-library-planned)
+6. [The bridge to the wallet library](#6-the-bridge-to-the-wallet-library)
 7. [Nodes](#7-nodes)
 8. [Backups](#8-backups-planned)
 9. [Building](#9-building)
@@ -19,17 +19,20 @@ This document says how the wallet is built and why, what it protects against, an
 
 ```
   app        Kotlin, Jetpack Compose: screens, the key in the Android Keystore, permissions
-   |  \
-   |   bridge    C++ and JNI: hands calls on, decides nothing                   (planned)
-   |    |
-   |   wallet library    Ombre's wallet2_api in C++: scans, signs, sends        (planned)
-   |    |
-   |   an Ombre node, through the network
    |
+  bridge     Kotlin and one C++ file: makes, opens and uses wallets
+   |  \
+   |   wallet library    Ombre's wallet2_api in C++: scans, signs, sends
+   |  /
   logic      Kotlin, without Android: connections to nodes, Tor, settings, the vault for the password
+   |  \
+   |   an Ombre node, through the network
    |
   core       Kotlin, without Android, network or files: addresses, keys, seeds, amounts, links, node check
 ```
+
+The app does not use the bridge yet *(planned)*: that runs on desktop Linux only, until there is a wallet library for
+phones.
 
 The wallet library of Ombre does the work of a wallet: it finds the coins and makes the transactions. The app does not
 have a second version of that.
@@ -39,9 +42,9 @@ compares it with the address that the library gives. For a mistake to reach the 
 core uses nothing but Kotlin's standard library and the Java class library of Android 9. It has no network, no files
 and no logs.
 
-`logic/` has everything else that does without Android, with one library more, Kotlin's own for JSON. Both parts can be
-tested on any computer within a minute, and against a real Ombre wallet and node. What is left for `app/` is what only a
-phone has.
+`logic/` has everything else that does without Android, with one library more, Kotlin's own for JSON. `bridge/` is the
+way to the wallet library, and section 6 is about it. All three can be tested on any Linux computer, against a real Ombre
+wallet, node and wallet library. What is left for `app/` is what only a phone has.
 
 The app's name for Android, its application ID, is `cash.ombre.wallet`. It can never change after the first release:
 Android would treat the app as another one. The core's package is `cash.ombre.wallet.core`.
@@ -100,8 +103,9 @@ address can be left out.
 | An amount above all coins that will ever exist | accepts up to 2^64 - 1 units | refuses |
 | A link with a payment ID of 64 digits next to the address | accepts | refuses: the wallets no longer send such payments |
 
-In one case the core writes something else. Ombre's wallet does not escape `=` in the name and the description of a
-link, and then cannot read its own link. The core writes `%3D`, which every wallet reads.
+In one case the core writes something else than older versions of Ombre's wallet. Up to Ombre's commit 3.18, that does
+not escape `=` in the name and the description of a link, and then cannot read its own link. The core writes `%3D`, which
+every wallet reads.
 
 Seeds of the old Ombre chain have other words and other rules. `utils/ombre/legacy.py` in Ombre's source makes keys of
 them, and a wallet can be restored from those.
@@ -119,7 +123,7 @@ because they tell who has what; and every payment, because it cannot be undone.
 | A thief with the locked phone | The wallet's files are encrypted, and the phone lets the app decrypt them only after its owner has unlocked the key: section 5 |
 | A thief with the unlocked phone | The app asks for a fingerprint, face or PIN before it opens a wallet. It asks again before it shows a secret or sends a payment *(planned)* |
 | A manipulated link or QR code | Strict rules (section 3). A link never sends anything: it fills in a form that the user confirms *(planned)* |
-| Keys that do not belong to the address, from a mistake or a fraud | The core calculates the address and compares: section 6 |
+| Keys that do not belong to the address, or a wrong address to receive at, from a mistake or a fraud | The core calculates every address and compares: section 6 |
 | A manipulated tool or library | One exact version of everything, with checksums, few of them, and builds that others can repeat: section 9 |
 
 What it does not protect against: an Android system that is under somebody else's control, a keyboard app that sends
@@ -128,12 +132,13 @@ Nobody has audited any of this.
 
 ## 5. The life of a key
 
-1. **Made** *(planned)*. The wallet library makes the keys on the phone. The app shows the 25 words, and asks for some
-   of them back before it shows the first address.
-2. **Stored.** The library writes its own encrypted files *(planned)*. Their password is not one that the user thinks
-   of, but 32 random bytes that the app makes: the vault, described below.
+1. **Made.** The wallet library makes the keys on the phone. The app shows the 25 words, and asks for some of them back
+   before it shows the first address *(planned)*.
+2. **Stored.** The library writes its own encrypted files. Their password is not one that the user thinks of, but 32
+   random bytes that the app makes: the vault, described below.
 3. **Used.** Secrets are byte or character arrays for as short a time as possible, and are overwritten after use, as
-   `SecretKey.close()` and `Vault.open()` do. That has limits: Android's text fields and the garbage collector make
+   `SecretKey.close()` and `Vault.open()` do. The bridge overwrites its copies, too: `tests/bridge_check.py` searches the
+   memory for them after a wallet has been closed. That has limits: Android's text fields and the garbage collector make
    copies that an app cannot reach.
 4. **Shown** *(planned)*. The 25 words and the keys appear only after unlocking, on secret screens. The app never copies
    them to the clipboard.
@@ -141,7 +146,8 @@ Nobody has audited any of this.
    files cannot be opened any more, and the 25 words or a backup (section 8) are the only way back. The app says so.
 
 No secret goes into a log, a crash report or a command line. The app contains no logging calls, and
-`tests/build_files.py` makes sure of it. The library's own log will be off (`LogLevel_Silent`).
+`tests/build_files.py` makes sure of it. The library's own log is off (`LogLevel_Silent`), and
+`tests/bridge_check.py` fails if it writes anything.
 
 ### The vault
 
@@ -174,29 +180,66 @@ first one does not stop the transfer to a new phone.
 On phones with Google Play Services, a library of Jetpack would load newer emoji through them. The app leaves that part
 out.
 
-## 6. The bridge to the wallet library *(planned)*
+## 6. The bridge to the wallet library
 
-`wallet2_api.h` in Ombre's source is the interface: `createWallet`, `recoveryWallet`, `createWalletFromKeys`,
-`openWallet`, `init`, `startRefresh`, `createTransaction`, `getTxProof` and so on. The bridge makes these calls
-available to Kotlin, and follows these rules:
+`wallet2_api.h` in Ombre's source is the interface of its wallet library. The bridge makes it available to the app, and
+has two sides:
 
-- **It decides nothing.** One function of the bridge is one call to the library. Every rule is in Kotlin, where it can
-  be tested.
-- **One owner.** One Kotlin class owns each wallet and makes all calls on one thread. What the library reports from
-  its own threads (`WalletListener`) only puts a message into a queue.
-- **Errors come back as values.** No C++ exception crosses into Java. Every call is followed by a look at the wallet's
-  status.
-- **Secrets are byte arrays.** Never Java strings, which cannot be overwritten. The bridge overwrites its own copies.
-  All other text crosses as UTF-8 bytes too, because the strings of JNI use an encoding of their own.
-- **Nothing is taken on trust.** After making, restoring or opening a wallet, the app compares the address and the
-  keys that the library gives with those that the core calculates. If they differ, it does not go on.
+- **`bridge.cpp`** has a table of functions. Each stands for one call to the library.
+- **`WalletLibrary` and `Wallet`** in Kotlin are what the app gets to see. They have all the rules.
 
-The last rule has a reason. `wallet2_api` compares keys with the address itself, but `generate_from_keys` of
+The two follow these principles:
+
+- **C++ decides nothing.** Every rule is in Kotlin, where it can be tested without the library.
+- **One owner.** Every open wallet has one thread, which makes all calls (`Owner`): the library is not made for more. To
+  read many blocks can take minutes. If somebody wants something else of the wallet in the meantime, it stops reading,
+  and goes on afterwards.
+- **Errors come back as values.** No C++ exception crosses into Java. An error that the app can do something about has a
+  name (`WalletProblem`). The others come in the library's own words.
+- **Secrets are byte arrays.** Never Java strings, which cannot be overwritten. Both sides overwrite their copies.
+- **Nothing is taken on trust.** After making, restoring or opening a wallet, the core calculates the address that
+  belongs to its keys, and compares. If it differs, the wallet is closed again. The core calculates every other address
+  that the app shows, too. The amount of a payment is compared before anybody can send it.
+
+The last one has a reason. `wallet2_api` compares keys with the address itself, but `generate_from_keys` of
 `ombre-wallet-rpc` does not: it opens a wallet with an address that belongs to other keys. Coins sent there would be
 lost to the user.
 
-The bridge is first built for desktop Linux, where the tests can drive it against a private Ombre chain without a
-phone. Regtest is mainnet for the library: it has no network type of its own for it.
+### What crosses the border
+
+Kotlin sees three functions. `call` calls one from the table, `stop` tells a wallet to stop reading blocks, and `height`
+says how far it is. The last two are for other threads. The library never calls Kotlin.
+
+Requests and answers are bytes. Numbers have 8 of them, the highest first. A text is UTF-8, with its length before it.
+JNI has strings of its own, but in an encoding of its own, too: a signature under a message with an emoji would be
+wrong.
+
+Both sides have the list of the functions. They are compared when the library is loaded, and by `tests/build_files.py`.
+
+### What the library does by itself
+
+The library was made for a program on a desktop computer. Some of what it does would be wrong here:
+
+| The library | The bridge |
+| :--- | :--- |
+| starts a refresh in a thread of its own when it makes or sends a payment | waits until that has ended |
+| takes a restored wallet for a new one when it gets a node, and leaves out all blocks up to today's | says that it is a restored one |
+| trusts every node on the same computer | says what the user says |
+| does nothing without a connection, and calls that a success | asks for the connection first |
+| says no when a payment is sent at the second try, because of the first | looks at what is left to send |
+| does not wait until its files are really written | waits (`fsync`) |
+| keeps only other programs from opening the same wallet | knows which ones are open |
+| refuses a wallet if the file with its history is damaged, even though the keys are in another one | puts the damaged file aside, and lets it look for the coins again (`rebuild`) |
+| writes the address into a file that is not encrypted, except on mainnet | deletes that file |
+| connects to nodes with any certificate, or without encryption | does not let it into the network: section 7 |
+
+Notes, labels, accounts, and where payments went are not in the chain. The wallet saves them at once, and everything
+else when the app wants it to, and when it is closed.
+
+A wallet without the spend key sees what comes in, but not what goes out. So its balance is too high after a payment, and
+the change of that payment looks like one that comes in. The app has to say so *(planned)*.
+
+Regtest is mainnet for the library: it has no network type of its own for it.
 
 ## 7. Nodes
 
@@ -233,7 +276,9 @@ HTTPS needs a certificate that Android trusts, for exactly this address. A certi
 `ombred` does, is refused: nobody could tell it from one that somebody in between has made.
 
 With a SOCKS5 proxy, such as Tor in the app Orbot, all nodes outside the own network are asked through it, and get to
-the proxy as names. So no name server learns them. Nodes in the own network are asked directly.
+the proxy as names. So no name server learns them. Nodes in the own network are asked directly. Android 17 has a
+permission for connections from one app on the phone to another one, such as Orbot, but does not insist on it yet. So
+the app does not ask for it.
 
 Since Android 17, an app needs the permission `ACCESS_LOCAL_NETWORK` to reach other devices in the own network. Without
 it, a connection fails with nothing but a timeout. So the app looks at the permission first, says what is missing, and
@@ -245,6 +290,20 @@ an answer, follows no redirection, and does not say what program it is.
 As long as people can see the app, it asks again every 5 seconds wherever the answer can change by itself: the node still
 loads blocks, nothing answers, Orbot does not run yet, or the permission is missing. This has another reason, too. When
 an app comes back from the background, Android closes its connections, and that can still hit its first new one.
+
+### How the wallet library connects
+
+The wallet library can connect to a node by itself, but not by these rules. It takes any certificate. If HTTPS does not
+work, it goes on with plain HTTP, even if the address says `https`. So it does not get the address of the node, but that
+of a `Relay` in `logic/`, which waits for it on the phone itself. The library speaks plain HTTP with the relay. The relay
+connects to the node like the rest of the app, with `Connector`, and everything above counts for it as well.
+
+When there is no connection, the relay knows why: a wrong certificate, a missing permission, a proxy that does not run.
+The library could only say that there is none.
+
+Any app on the phone could use the relay, if it found it. It has one of 16 million addresses, `127.x.x.x`, and since
+Android 10, no app can see which ones others use. And it leads to nothing secret: what a node says, it says to
+everybody.
 
 ## 8. Backups *(planned)*
 
@@ -280,8 +339,8 @@ checksum for every file that it downloads (`gradle/verification-metadata.xml`). 
 The app runs on Android 9 (API level 28) and later: the first version with StrongBox. Its screens are Jetpack Compose
 with Material 3, from edge to edge, without XML layouts. What changes over time comes through coroutines and flows.
 
-`core/` and `logic/` are compiled against the class library of Java 8. Android 9 has little more than that, so the
-compiler finds a call that would be missing on an old phone. For `app/`, Android lint does the same. The tools
+`core/`, `logic/` and `bridge/` are compiled against the class library of Java 8. Android 9 has little more than that, so
+the compiler finds a call that would be missing on an old phone. For `app/`, Android lint does the same. The tools
 themselves run on the newest JDK.
 
 To add a library or change a version, change the catalog, and let Gradle write the new checksums. It has to begin with an
@@ -290,19 +349,22 @@ that, look at what has changed in the file:
 
 ```sh
 rm -rf ~/.cache/ombre-android-wallet/gradle-home
-python3.15 tools/build_app.py --write-verification-metadata sha256 :core:test :logic:test :app:testDebugUnitTest \
-    :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleRelease
+python3.15 tools/build_app.py --write-verification-metadata sha256 :core:test :logic:test :bridge:test \
+    :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleRelease
 ```
 
 The app asks for as few libraries as it can. There is none for HTTP, because one question to a node takes little code
 of our own, and the libraries would take their rules for plain HTTP from a file that cannot say what is right here
 (section 7). There is none for fingerprints, because Jetpack's brings a whole toolkit of old screens along.
 
-### The native library *(planned)*
+### The native library
 
-The recipe for Android in Monero's source still uses NDK r17b from 2018, so this project has its own. It consists of
-scripts that GitHub Actions, F-Droid and a developer's computer run in the same way. Nothing of it is only in the
-settings of one of them.
+For the tests on desktop Linux, `tools/build_bridge.py` links `bridge.cpp` with the libraries of an Ombre build on the
+same computer. That takes a few seconds.
+
+For phones, everything has to be built with the NDK *(planned)*. The recipe for Android in Monero's source still uses NDK
+r17b from 2018, so this project has its own. It consists of scripts that GitHub Actions, F-Droid and a developer's
+computer run in the same way. Nothing of it is only in the settings of one of them.
 
 New phones can use memory pages of 16 KB. Every `.so` file is aligned to that (`-Wl,-z,max-page-size=16384`), and a
 test reads it from the finished file. The first processor type is `arm64-v8a`.
@@ -340,6 +402,11 @@ tests.
 The connections are tested twice: with small servers in the tests of `logic/` that are slow, endless, broken or not who
 they say they are, and with Ombre's own node, `ombred`, on every network (`tests/node_check.py`).
 
+The bridge is tested twice, too. For the tests in `bridge/`, a stand-in plays the library, and lies, refuses, hangs or
+fails at the wrong moment. `tests/bridge_check.py` has the real library and a private chain with its own node. It makes
+blocks, receives, pays, cuts the connection, damages files, and compares everything with `ombre-wallet-rpc`, which has
+the same wallets at the same time. Each proof is made by one of the two and checked by the other.
+
 The tests of the app run on a computer, too, with Robolectric: they touch what people touch on the screens. They stand
 in for the Keystore, which only a phone has. `tests/apk_check.py` looks into the finished APK, because libraries can
 bring permissions and services that nobody asked for.
@@ -350,7 +417,7 @@ bring permissions and services that nobody asked for.
 | :--- | :--- | :--- | :--- |
 | 1 | The core, its tests, this document | everything | |
 | 2 | The app without a wallet: Compose, Keystore, choice of nodes, Tor | everything but the app | the app: its tests, lint, both APKs |
-| 3 | The bridge, on desktop Linux | tests with a private Ombre chain | |
+| 3 | The bridge, on desktop Linux | tests with a private Ombre chain | the tests without the library |
 | 4 | The native library for `arm64-v8a` | checks of the finished file | the whole native build |
 | 5 | Make, restore and watch wallets; balance, history, receiving | tests with a private Ombre chain | APK |
 | 6 | Sending, QR codes, proofs, backups | tests with a private Ombre chain | APK |

@@ -6,18 +6,18 @@ import cash.ombre.wallet.core.Network
 import cash.ombre.wallet.core.NodeProblem
 import cash.ombre.wallet.core.NodeVerdict
 import java.io.DataInputStream
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.UnknownHostException
-import java.security.KeyStore
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManagerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -166,38 +166,6 @@ class NodeClientTest {
 
     // ------------------------------------------------------------------ HTTPS
 
-    /** Certificates for [names], and a client that trusts them. */
-    private class Certificate(vararg names: String) {
-        private val file = File(temporaryFolder(), "test.p12")
-        private val context: SSLContext
-
-        init {
-            val keytool = ProcessBuilder(
-                System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-keyalg", "EC", "-dname", "CN=test",
-                "-ext", "san=" + names.joinToString(","), "-storetype", "PKCS12", "-keystore", file.path, "-storepass", "only-a-test",
-            ).redirectErrorStream(true).start()
-            val output = keytool.inputStream.readBytes().decodeToString()
-            assertEquals(0, keytool.waitFor(), output)
-            val store = KeyStore.getInstance("PKCS12")
-            file.inputStream().use { store.load(it, "only-a-test".toCharArray()) }
-            val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-            keys.init(store, "only-a-test".toCharArray())
-            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-            trust.init(KeyStore.getInstance("PKCS12").apply {
-                load(null, null)
-                setCertificateEntry("test", store.getCertificate(store.aliases().nextElement()))
-            })
-            context = SSLContext.getInstance("TLS")
-            context.init(keys.keyManagers, trust.trustManagers, null)
-        }
-
-        fun server() = TestServer(context.serverSocketFactory.createServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
-            while (true) it.answer(nodeAnswer(it.request() ?: break))
-        }
-
-        val client get() = context.socketFactory!!
-    }
-
     @Test
     fun `HTTPS needs a certificate for this very address`() {
         fun check(host: String, server: TestServer, certificate: Certificate?) =
@@ -222,6 +190,23 @@ class NodeClientTest {
             it.getInputStream().read()
             it.setSoLinger(true, 0)   // the end is a reset now, no goodbye
         }.use { server -> assertEquals(ConnectionProblem.UNREACHABLE, check("localhost", server, null).reason(), "it breaks off") }
+    }
+
+    @Test
+    fun `what the exceptions of TLS mean, Android's too`() {
+        fun handshake(cause: Exception) = SSLHandshakeException("Handshake failed").apply { initCause(cause) }
+        val problems = mapOf(
+            handshake(CertificateException("Trust anchor for certification path not found.")) to ConnectionProblem.CERTIFICATE,
+            handshake(RuntimeException(CertificateException())) to ConnectionProblem.CERTIFICATE,
+            SSLPeerUnverifiedException("Hostname node.example.org not verified") to ConnectionProblem.CERTIFICATE,
+            handshake(SSLPeerUnverifiedException("Hostname node.example.org not verified")) to ConnectionProblem.CERTIFICATE,
+            handshake(SocketException("Connection reset")) to ConnectionProblem.UNREACHABLE,
+            SSLException("Read error: ssl=0x7b: I/O error during system call, Connection reset by peer") to
+                ConnectionProblem.UNREACHABLE,
+            SSLException("Unsupported or unrecognized SSL message") to ConnectionProblem.NO_HTTPS,
+            SSLHandshakeException("Received fatal alert: protocol_version") to ConnectionProblem.NO_HTTPS,
+        )
+        for ((exception, problem) in problems) assertEquals(problem, problemWithTls(exception), "$exception")
     }
 
     // ------------------------------------------------------------------ Proxy and own network

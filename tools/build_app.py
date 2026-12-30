@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 import get_tools
 
-EVERYTHING = (":core:test", ":logic:test", ":app:testDebugUnitTest", ":app:lintDebug", ":app:lintRelease",
-              ":app:assembleDebug", ":app:assembleRelease")
+EVERYTHING = (":core:test", ":logic:test", ":bridge:test", ":app:testDebugUnitTest", ":app:lintDebug",
+              ":app:lintRelease", ":app:assembleDebug", ":app:assembleRelease")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Builds the app with the tools of tools/toolchain.toml.")

@@ -182,6 +182,23 @@ class ModelsTest {
     }
 
     @Test
+    fun `one step waits for the other`() {
+        val phone = TestPhone().apply { isUnlocked = true }
+        val model = phone.model(dispatcher)
+        model.create()
+        model.open()
+        assertEquals(PhoneState(isBusy = true), model.state.value, "it is still making the key")
+        settle()
+        model.open()
+        assertEquals(PhoneState.Step.CREATE, model.state.value.waiting, "the owner is being asked for something else")
+        model.answer(isOwner = true)
+        settle()
+        assertEquals(PhoneState(isBusy = false, exists = true, place = KeyPlace.STRONGBOX, hasOpened = true), model.state.value)
+        model.open()
+        assertEquals(PhoneState.Step.OPEN, model.state.value.waiting)
+    }
+
+    @Test
     fun `it finds out by itself that the key is gone`() {
         val phone = TestPhone().apply { isUnlocked = true }
         val model = phone.model(dispatcher)

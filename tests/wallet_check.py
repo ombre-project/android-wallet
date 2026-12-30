@@ -29,7 +29,7 @@ import sys
 
 if sys.version_info < (3, 15):
     sys.exit(f"wallet_check.py needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
-import hashlib, http.client, json, os, re, secrets, signal, socket, subprocess, tempfile, time
+import hashlib, http.client, json, os, random, re, secrets, signal, socket, subprocess, tempfile, time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -90,7 +90,7 @@ def check_source(vectors: Vectors) -> None:
 
 # ------------------------------------------------------------------ Ombre's wallet
 def free_port() -> int:
-    for port in range(27000, 28000):
+    for port in random.sample(range(27000, 28000), 1000):   # another test may be looking for one at the same time
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))
@@ -100,10 +100,11 @@ def free_port() -> int:
     raise RuntimeError("no free port from 27000 to 27999")
 
 class Wallet:
-    """One ombre-wallet-rpc process, which ends with the `with` block."""
+    """One ombre-wallet-rpc process, which ends with the `with` block. It is offline, or uses the node on port `node`."""
 
-    def __init__(self, network: str, folder: Path) -> None:
+    def __init__(self, network: str, folder: Path, node: int | None = None) -> None:
         self.network, self.folder, self.port = network, folder / network, free_port()
+        self.options = (["--daemon-address", f"127.0.0.1:{node}", "--trusted-daemon"] if node else ["--offline"])
         self.password = secrets.token_hex(16)
         self.connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_LIMIT)
         self.realm, self.nonce, self.count = "", "", 0
@@ -112,7 +113,7 @@ class Wallet:
         (self.folder / "wallets").mkdir(parents=True)
         self.output = open(self.folder / "output.txt", "wb")
         self.process = subprocess.Popen(
-            [PROGRAM, *OPTIONS[self.network], "--offline", "--wallet-dir", self.folder / "wallets",
+            [PROGRAM, *OPTIONS[self.network], *self.options, "--wallet-dir", self.folder / "wallets",
              "--rpc-bind-ip", "127.0.0.1", "--rpc-bind-port", str(self.port),
              "--shared-ringdb-dir", self.folder / "ringdb", "--log-file", self.folder / "wallet.log"],
             stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.STDOUT,
@@ -161,7 +162,7 @@ class Wallet:
             self.nonce, self.count = re.search(r'algorithm=MD5,.*nonce="([^"]+)"', headers)[1], 0
         if status != 200:
             raise RuntimeError(f"{method}: HTTP status {status}")
-        reply = json.loads(data)
+        reply = json.loads(data, strict=False)   # it does not escape all control characters in notes and labels
         return reply["result"] if "result" in reply else {"error": reply["error"]["message"]}
 
     def post(self, body: bytes, headers: dict[str, str]) -> tuple[int, str, bytes]:
@@ -300,7 +301,8 @@ def check_links(wallet: Wallet, vectors: Vectors) -> None:
         same(wallet.read_link(link), (*fields, []), link)
         written = wallet.call("make_uri", address=address, amount=fields[1], recipient_name=fields[2],
                               tx_description=fields[3])["uri"]
-        if "%3D" in link and written != link:   # the wallet leaves = as it is, and then cannot read its own link
+        if "%3D" in link and written != link:
+            # Up to Ombre's commit 3.18, the wallet leaves = as it is, and then cannot read its own link.
             same((written, wallet.read_link(written)), (link.replace("%3D", "="), None), f"the wallet's {written}")
         else:
             same(written, link, f"the link that the wallet writes for {fields}")

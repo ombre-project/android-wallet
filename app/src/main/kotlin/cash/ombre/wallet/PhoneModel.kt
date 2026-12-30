@@ -53,7 +53,10 @@ class PhoneModel(private val vault: Vault, private val io: CoroutineDispatcher =
         }
     }
 
-    fun open() = current.update { it.copy(problem = null, waiting = PhoneState.Step.OPEN) }
+    /** Not while something else is going on: the owner may be about to unlock the key for a new password. */
+    fun open() = current.update {
+        if (it.isBusy || it.waiting != null) it else it.copy(problem = null, waiting = PhoneState.Step.OPEN)
+    }
 
     fun delete() = work {
         vault.delete()

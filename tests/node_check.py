@@ -20,7 +20,7 @@ import sys
 
 if sys.version_info < (3, 15):
     sys.exit(f"node_check.py needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
-import json, os, signal, socket, subprocess, tempfile, threading, time, urllib.request
+import json, os, random, signal, socket, subprocess, tempfile, threading, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +37,7 @@ def same(got: object, expected: object, what: str) -> None:
 
 def free_ports(count: int) -> list[int]:
     ports: list[int] = []
-    for port in range(27000, 28000):
+    for port in random.sample(range(27000, 28000), 1000):   # another test may be looking for some at the same time
         with socket.socket() as s:
             try:
                 s.bind(("127.0.0.1", port))

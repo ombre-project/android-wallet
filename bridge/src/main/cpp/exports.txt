@@ -1,0 +1,5 @@
+# What the finished library shows to others. All the rest of Ombre and of its libraries stays inside.
+{
+  global: JNI_OnLoad;
+  local: *;
+};

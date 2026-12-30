@@ -4,13 +4,19 @@ package cash.ombre.wallet.logic
 import cash.ombre.wallet.core.Network
 import cash.ombre.wallet.core.Outcome
 import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
+import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import kotlin.concurrent.thread
+import kotlin.test.assertEquals
 import kotlin.test.fail
 
 internal fun <T> Outcome<T, *>.value(): T = when (this) {
@@ -90,4 +96,36 @@ internal fun nodeAnswer(
     "on_get_block_hash" in question && "[0]" in question ->
         """{"id":"0","jsonrpc":"2.0","result":"${network.genesisHash}"}"""
     else -> """{"error":{"code":-32601,"message":"Method not found"},"id":"0","jsonrpc":"2.0"}"""
+}
+
+/** Certificates for [names], and a client that trusts them. */
+internal class Certificate(vararg names: String) {
+    private val file = File(temporaryFolder(), "test.p12")
+    private val context: SSLContext
+
+    init {
+        val keytool = ProcessBuilder(
+            System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-keyalg", "EC", "-dname", "CN=test",
+            "-ext", "san=" + names.joinToString(","), "-storetype", "PKCS12", "-keystore", file.path, "-storepass", "only-a-test",
+        ).redirectErrorStream(true).start()
+        val output = keytool.inputStream.readBytes().decodeToString()
+        assertEquals(0, keytool.waitFor(), output)
+        val store = KeyStore.getInstance("PKCS12")
+        file.inputStream().use { store.load(it, "only-a-test".toCharArray()) }
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+        keys.init(store, "only-a-test".toCharArray())
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        trust.init(KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("test", store.getCertificate(store.aliases().nextElement()))
+        })
+        context = SSLContext.getInstance("TLS")
+        context.init(keys.keyManagers, trust.trustManagers, null)
+    }
+
+    /** A node with HTTPS, unless [handle] does something else. */
+    fun server(handle: (Socket) -> Unit = { while (true) it.answer(nodeAnswer(it.request() ?: break)) }) =
+        TestServer(context.serverSocketFactory.createServerSocket(0, 50, InetAddress.getByName("127.0.0.1")), handle)
+
+    val client get() = context.socketFactory!!
 }

@@ -28,7 +28,8 @@ UNWANTED = ("com.google.android.gms", "com.google.firebase", "com.google.mlkit",
             "com.crashlytics", "com.android.installreferrer", "io.sentry", "com.bugsnag", "com.facebook", "com.appsflyer")
 # Everything that could write a secret into a log or give it to other apps.
 FORBIDDEN = (r"\bLog\.", r"\bprintln\(", r"\bprint\(", r"printStackTrace", r"System\.(out|err)", r"\bTimber\b",
-             r"java\.util\.logging", r"\bClipboard", r"LocalClipboard", r"\bWebView\b")
+             r"java\.util\.logging", r"\bClipboard", r"LocalClipboard", r"\bWebView\b",
+             r"\b(cout|cerr|clog)\b", r"printf|\bf?puts\b", r"__android_log", r"\bsyslog\b", r"StringUTF|StringChars")
 
 checks = 0
 
@@ -117,8 +118,9 @@ def check_promises() -> None:
     same(addresses, {"google", "mavenCentral"}, "where libraries come from")
 
 def check_source() -> None:
-    files = [file for folder in ("app", "core", "logic") for file in (ROOT / folder / "src/main").rglob("*.kt")]
-    check(len(files) > 20, f"only {len(files)} source files")
+    files = [file for folder in ("app", "bridge", "core", "logic")
+             for file in (ROOT / folder / "src/main").rglob("*.*") if file.suffix in (".kt", ".cpp")]
+    check(len(files) > 25, f"only {len(files)} source files")
     for file in files:
         text = re.sub(r"/\*.*?\*/", "", file.read_text(), flags=re.S)
         text = re.sub(r"(?<!:)//.*", "", text)   # comments may name what the code must not use
@@ -128,12 +130,27 @@ def check_source() -> None:
     for file in (*files, *(ROOT / "app/src/main/res").rglob("*.xml"), ROOT / "README.md", ROOT / MANIFEST):
         check("github.com/ombre" not in file.read_text().lower(), f"{file.relative_to(ROOT)} leads to GitHub")
 
+def check_bridge() -> None:
+    """Both sides of the bridge call its functions by their place in a list. Both lists have to be the same."""
+    kotlin = read("bridge/src/main/kotlin/cash/ombre/wallet/bridge/Native.kt")
+    names = re.findall(r"\b[A-Z_]{3,}\b", re.search(r"enum class Function \{(.*?)\}", kotlin, re.S)[1])
+    table = re.search(r"const Function FUNCTIONS\[\] = \{(.*?)\n\};", read("bridge/src/main/cpp/bridge.cpp"), re.S)[1]
+    entries = re.findall(r'\{"(\w+)", (true|false), (\w+)\},', table)
+    same([name for name, _, _ in entries], names, "functions of the bridge")
+    check(len(names) > 40 and len(set(names)) == len(names), f"{len(names)} functions")
+    for name, _, function in entries:   # such as SET_NOTE and setNote
+        same(function, re.sub(r"_(\w)", lambda found: found[1].upper(), name.lower()), f"what {name} calls")
+    first = next(name for name, needs_wallet, _ in entries if needs_wallet == "true")
+    same([needs == "true" for _, needs, _ in entries], [number >= names.index(first) for number in range(len(names))],
+         "first the functions that need no wallet")
+
 if __name__ == "__main__":
     try:
         check_versions()
         check_downloads()
         check_promises()
         check_source()
+        check_bridge()
     except RuntimeError as error:
         sys.exit(f"FAIL {error}")
     print(f"PASS {checks} checks")

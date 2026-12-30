@@ -15,6 +15,7 @@ import java.security.cert.CertificateException
 import java.util.Timer
 import java.util.TimerTask
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -197,14 +198,7 @@ internal class Connector(
         try {
             secure.startHandshake()
         } catch (e: SSLException) {
-            val causes = generateSequence<Throwable>(e) { it.cause }
-            val problem = when {
-                causes.any { it is CertificateException } -> ConnectionProblem.CERTIFICATE
-                // It broke off. Android says so only in words, such as "I/O error during system call".
-                causes.any { it is SocketException || "I/O error" in it.message.orEmpty() } -> ConnectionProblem.UNREACHABLE
-                else -> ConnectionProblem.NO_HTTPS
-            }
-            throw ConnectionException(problem, e)
+            throw ConnectionException(problemWithTls(e), e)
         }
         secure
     }
@@ -226,6 +220,17 @@ internal class Connector(
         const val IP_V4: Byte = 1
         const val NAME: Byte = 3
         const val IP_V6: Byte = 4
+    }
+}
+
+/** Why a TLS handshake did not succeed. */
+internal fun problemWithTls(e: SSLException): ConnectionProblem {
+    val causes = generateSequence<Throwable>(e) { it.cause }
+    return when {
+        causes.any { it is CertificateException || it is SSLPeerUnverifiedException } -> ConnectionProblem.CERTIFICATE
+        // It broke off. Android says so only in words, such as "I/O error during system call".
+        causes.any { it is SocketException || "I/O error" in it.message.orEmpty() } -> ConnectionProblem.UNREACHABLE
+        else -> ConnectionProblem.NO_HTTPS
     }
 }
 

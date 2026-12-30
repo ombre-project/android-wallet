@@ -20,8 +20,10 @@ In development. **There is no wallet in the app yet.** This is what it can do so
 - It tries out whether your phone can protect a wallet: it makes a password, encrypts it with a key that never leaves
   the phone, and opens it again after you have unlocked the key.
 
-The part that decides whether an address, a key, a seed, an amount or a payment link is right is ready, too. The wallet
-itself follows. [docs/architecture.md](docs/architecture.md) says what comes when.
+What a wallet needs besides is ready, too, but not in the app yet: the part that decides whether an address, a key, a
+seed, an amount or a payment link is right, and the bridge to Ombre's own wallet library. On a Linux computer, that
+bridge makes and restores wallets, receives, pays and makes proofs on a private test chain. For phones, it follows.
+[docs/architecture.md](docs/architecture.md) says what comes when.
 
 ## How it will work
 
@@ -62,9 +64,11 @@ that, nothing needs the network. These tests cover everything that does without 
 400 MB of memory.
 
 If you have built [Ombre](https://sourceforge.net/p/ombre/code/), the tests can also ask its own wallet and its own
-node whether they agree. That takes two or three minutes more:
+node whether they agree, and use its wallet library on a private test chain. That takes three to five minutes more and
+650 MB of memory. Ombre's usual build leaves that library out, so build it first:
 
 ```sh
+cmake --build ~/ombre/build/release --target wallet_api
 python3.15 tests/run-tests.py --ombre ~/ombre
 ```
 
@@ -88,17 +92,20 @@ Ombre Wallet (debug), and it is for trying out only.
 | `docs/architecture.md` | How the wallet is built, what it protects against, and what comes when |
 | `core/` | The rules of Ombre in Kotlin: networks, keys, addresses, seeds, amounts, payment links, node check |
 | `logic/` | What else does without Android: connections to nodes, Tor, settings, and the vault for the password |
+| `bridge/` | The way to Ombre's wallet library: one C++ file, and the Kotlin classes that the app will use |
 | `app/` | The app: screens, the key in the phone's secure hardware, permissions |
-| `tests/run-tests.py` | Builds `core/` and `logic/` and runs every test that needs no Android |
+| `tests/run-tests.py` | Builds `core/`, `logic/` and `bridge/` and runs every test that needs no Android |
 | `tests/vectors.txt` | Test vectors that the core, the second implementation and Ombre's wallet all check |
 | `tests/reference.py` | The second implementation, in plain Python |
 | `tests/wallet_check.py` | The check with Ombre's own source and wallet |
 | `tests/node_check.py` | The check with Ombre's own node |
+| `tests/bridge_check.py` | The check with Ombre's wallet library and a private chain |
 | `tests/build_files.py` | Compares versions and checksums, and checks what the app promises on privacy |
 | `tests/apk_check.py` | Looks into the finished app |
 | `tools/toolchain.toml` | The tools, each at one exact version, with checksums |
 | `tools/get_tools.py` | Downloads them |
-| `tools/build_app.py` | Builds and tests the app with them |
+| `tools/build_bridge.py` | Builds the bridge for this computer, for the tests |
+| `tools/build_app.py` | Builds and tests the app |
 | `gradle/` | The versions and the checksums of all libraries |
 | `.github/workflows/` | Runs all this for every push |
 

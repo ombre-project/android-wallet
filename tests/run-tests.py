@@ -5,23 +5,23 @@
 # ///
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Builds the parts of Ombre Android Wallet that do without Android, core/ and logic/, and runs every test, one after
-# another. Before each one it prints a start line,
+# Builds the parts of Ombre Android Wallet that do without Android, core/, logic/ and bridge/, and runs every test, one
+# after another. Before each one it prints a start line,
 #     === HH:MM:SS <relative path> ===        (at most 100 characters)
 # and after it one result line with the time and the peak memory of its largest process. The output of a test is shown
 # only if the test fails. The last line gives the totals.
 # Exit code: 0 when everything passed, 1 when anything did not, 130 after Ctrl+C.
 #
-# The tests need no network: run tools/get_tools.py once before. No step needs much memory: the Kotlin compiler takes
-# the most, about 400 MB. Everything that is written goes into build/. A step that runs longer than LIMIT is stopped,
-# and no step leaves a process behind.
+# The tests need no network: run tools/get_tools.py once before. The Kotlin compiler takes about 400 MB of memory. The
+# last check, tests/bridge_check.py, takes the most: about 650 MB for four programs at the same time. Everything that is
+# written goes into build/. A step that runs longer than LIMIT is stopped, and no step leaves a process behind.
 #
 # The app itself, app/, needs Gradle and the Android SDK. tools/build_app.py builds and tests it, and GitHub Actions
 # does that for every push.
 #
 # Run from the repository folder:
-#   python3.15 tests/run-tests.py [--ombre FOLDER]    FOLDER is Ombre's source with its programs built (~/ombre)
-#   python3.15 tests/run-tests.py --no-wallet         leaves out the checks with Ombre's source, wallet and node
+#   python3.15 tests/run-tests.py [--ombre FOLDER]    FOLDER is Ombre's source, built in build/release (~/ombre)
+#   python3.15 tests/run-tests.py --no-wallet         leaves out all that needs Ombre's source, wallet, node or library
 import sys
 
 if sys.version_info < (3, 15):
@@ -153,12 +153,13 @@ class Runner:
         command[1:1] = ["--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"]
         return self.step(f"{sources} (build)", command, self.environment | {"HOME": str(BUILD / "home")})
 
-    def kotlin(self, module: str, libraries: list[Path], options: list[str]) -> list[Path] | None:
-        """Builds a module and its tests, and runs each test class in a Java machine of its own. It returns where its
-        classes are, those of the tests too, and what they need; None if they did not compile."""
+    def kotlin(self, module: str, libraries: list[Path], options: list[str], *more: Path) -> list[Path] | None:
+        """Builds a module and its tests, which can need `more` libraries, and runs each test class in a Java machine of
+        its own. It returns where its classes are, those of the tests too, and what they need; None if they did not
+        compile."""
         main, tests = BUILD / "classes" / module, BUILD / "classes" / f"{module}-test"
         libraries = [*self.toolchain.kotlin("kotlin-stdlib"), *libraries]
-        for_tests = [main, *libraries, *self.toolchain.kotlin("kotlin-test", "kotlin-test-junit"),
+        for_tests = [main, *libraries, *more, *self.toolchain.kotlin("kotlin-test", "kotlin-test-junit"),
                      self.toolchain.path("junit"), self.toolchain.path("hamcrest")]
         # Android 9 has little more than the class library of Java 8. With that one, the compiler refuses what is newer.
         options = [*options, "-Xjdk-release=1.8"]
@@ -181,11 +182,11 @@ class Runner:
                   "Python checks")
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Builds core/ and logic/ of Ombre Android Wallet and tests them.")
+    parser = argparse.ArgumentParser(description="Builds what does without Android, and tests it.")
     parser.add_argument("--ombre", default="~/ombre", metavar="FOLDER",
-                        help="Ombre's source folder, with its programs built (default: ~/ombre)")
+                        help="Ombre's source folder, built in build/release (default: ~/ombre)")
     parser.add_argument("--no-wallet", action="store_true",
-                        help="leave out the checks with Ombre's source, wallet and node")
+                        help="leave out all that needs Ombre's source, wallet, node or library")
     parser.add_argument("--tools", default=get_tools.DEFAULT, metavar="FOLDER",
                         help=f"where tools/get_tools.py put the tools (default: {get_tools.DEFAULT})")
     options = parser.parse_args()
@@ -193,10 +194,11 @@ def main() -> int:
     if missing := toolchain.missing():
         sys.exit(f"{', '.join(missing)} not found in {toolchain.folder}; run python3.15 tools/get_tools.py first")
     ombre = Path(options.ombre).expanduser().resolve()
-    for program in () if options.no_wallet else ("ombre-wallet-rpc", "ombred"):
-        if not (ombre / "build/release/bin" / program).is_file():
-            sys.exit(f"{ombre}/build/release/bin/{program} not found; name Ombre's source folder with --ombre, "
-                     "or use --no-wallet")
+    for file, target in (("bin/ombre-wallet-rpc", "wallet_rpc_server"), ("bin/ombred", "daemon"),
+                         ("lib/libwallet_api.a", "wallet_api")):
+        if not options.no_wallet and not (ombre / "build/release" / file).is_file():
+            sys.exit(f"{ombre}/build/release/{file} not found. Name Ombre's source folder with --ombre, use --no-wallet, "
+                     f"or build it: cmake --build {ombre}/build/release --target {target}")
 
     begin, runner = time.monotonic(), Runner(toolchain)
     for folder in ("classes", "tmp", "home"):
@@ -207,11 +209,16 @@ def main() -> int:
     json = [toolchain.path("serialization-core"), toolchain.path("serialization-json")]
     plugin = f"-Xplugin={toolchain.kotlin('kotlinx-serialization-compiler-plugin')[0]}"
     logic = runner.kotlin("logic", [BUILD / "classes/core", *json], [plugin]) if core else None
+    parts = [BUILD / "classes/logic", BUILD / "classes/core"]
+    bridge = runner.kotlin("bridge", parts, [], *json) if logic else None
     runner.python("tests/reference.py")
     if not options.no_wallet:
         runner.python("tests/wallet_check.py", ombre)
         if logic:
             runner.python("tests/node_check.py", ombre, toolchain.java, os.pathsep.join(map(str, logic)))
+        build = [sys.executable, "tools/build_bridge.py", "--ombre", ombre, "--tools", toolchain.folder]
+        if runner.step("bridge/src/main/cpp (build)", build, runner.environment) and bridge:
+            runner.python("tests/bridge_check.py", ombre, toolchain.java, os.pathsep.join(map(str, bridge)))
     if runner.failed:
         print(f"FAIL: {', '.join(runner.failed)}")
         return 1
